@@ -42,6 +42,44 @@ class MeterReadingCreateSerializer(serializers.Serializer):
         return meter_reading
 
 
+class LatestReadingUpdateSerializer(serializers.Serializer):
+    """
+    Исправление последнего показания комнаты (опечатка при вводе).
+    Редактировать можно только самую свежую запись — более старые уже участвовали
+    в расчётах потребления, и их правка задним числом не предусмотрена.
+    """
+    kwt_count = serializers.DecimalField(max_digits=10, decimal_places=1, min_value=0)
+    date = serializers.DateField(required=False)
+
+    def validate(self, attrs):
+        reading: MeterReading = self.instance
+        previous = (
+            MeterReading.objects.filter(room=reading.room, date__lt=reading.date)
+            .order_by('-date')
+            .first()
+        )
+        new_date = attrs.get('date', reading.date)
+        if new_date > timezone.now().date():
+            raise serializers.ValidationError({'date': 'Дата не может быть в будущем.'})
+        if previous:
+            if new_date <= previous.date:
+                raise serializers.ValidationError(
+                    {'date': f'Дата должна быть позже предыдущего показания ({previous.date:%d.%m.%Y}).'}
+                )
+            if attrs['kwt_count'] < previous.kwt_count:
+                raise serializers.ValidationError(
+                    {'kwt_count': f'Показания не могут быть меньше предыдущих ({previous.kwt_count}).'}
+                )
+        return attrs
+
+    def update(self, instance, validated_data):
+        instance.kwt_count = validated_data['kwt_count']
+        instance.date = validated_data.get('date', instance.date)
+        instance.user = self.context['request'].user
+        instance.save()
+        return instance
+
+
 class RoomConsumptionSerializer(serializers.Serializer):
     room = serializers.CharField()
     consumption = serializers.FloatField()
