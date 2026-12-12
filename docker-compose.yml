@@ -13,6 +13,8 @@ services:
       - .env
     volumes:
       - ./:/app
+      # Логи cron-задачи sync_zigbee_readings; старые файлы (>30 дней) удаляет вторая задача в cron.d/sync-zigbee.
+      - ./logs:/var/log/bitza
       # Документы клиентов теперь в S3 (Selectel), локальный volume под них не нужен.
     depends_on:
       - db
