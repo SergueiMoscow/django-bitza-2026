@@ -1,6 +1,7 @@
 PATH=/usr/local/bin:/usr/bin:/bin
+# Формат supercronic: 5 полей времени + команда, без поля пользователя.
 # Ежедневно в 03:00 UTC (06:00 MSK). Команда идемпотентна и сама догоняет пропущенные даты.
-# Лог — отдельный файл на день на volume ./logs (см. docker-compose.yml), \% экранирован для cron.
-0 3 * * * root cd /app && python manage.py sync_zigbee_readings >> /var/log/bitza/sync_zigbee-$(date +\%Y\%m\%d).log 2>&1
+# Лог — отдельный файл на день на volume ./logs (см. docker-compose.yml).
+0 3 * * * cd /app && python manage.py sync_zigbee_readings >> /var/log/bitza/sync_zigbee-$(date +\%Y\%m\%d).log 2>&1
 # Чистка: удалять логи старше 30 дней, чтобы volume не рос бесконечно.
-5 3 * * * root find /var/log/bitza -name 'sync_zigbee-*.log' -mtime +30 -delete
+5 3 * * * find /var/log/bitza -name 'sync_zigbee-*.log' -mtime +30 -delete

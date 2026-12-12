@@ -7,7 +7,7 @@ services:
       dockerfile: Dockerfile
     ports:
       - "8087:8087"
-    # Нужно для cron-задачи sync_zigbee_readings: она читает HA_DB_* из os.environ,
+    # Нужно для задачи sync_zigbee_readings в supercronic: она читает HA_DB_* из os.environ,
     # а не из файла .env (Django-настройки файл читают сами через environs).
     env_file:
       - .env

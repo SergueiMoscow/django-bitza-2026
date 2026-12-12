@@ -1,15 +1,14 @@
 #!/bin/sh
-# Apply database migrations
-echo "Installing dependencies"
-poetry install --no-root
+# Зависимости устанавливаются на этапе сборки образа (poetry install в Dockerfile);
+# на старте их не ставим — контейнер работает от непривилегированного пользователя.
 
 echo "Applying database migrations"
 poetry run python manage.py migrate --no-input
 
-# Cron для ежедневной синхронизации показаний (задача в /etc/cron.d/sync-zigbee).
+# Планировщик ежедневной синхронизации показаний (задачи в cron.d/sync-zigbee).
 # Запускается здесь, чтобы унаследовать окружение контейнера (HA_DB_* и т.д.).
-echo "Starting cron"
-cron
+echo "Starting supercronic"
+supercronic /app/cron.d/sync-zigbee &
 
 # Start the main process
 echo "Starting application"
