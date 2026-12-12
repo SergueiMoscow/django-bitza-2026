@@ -2,6 +2,7 @@ from datetime import timedelta, date
 
 from django.utils import timezone
 from rest_framework import generics, status
+from rest_framework.generics import get_object_or_404
 from django.db.models import Subquery, OuterRef, DateField, DecimalField
 from django.db.models.functions import Coalesce
 from rest_framework.request import Request
@@ -11,7 +12,8 @@ from rest_framework.status import HTTP_500_INTERNAL_SERVER_ERROR
 from rest_framework.views import APIView
 
 from rent.models import Room
-from .serializers import RoomLatestReadingSerializer, MeterReadingCreateSerializer, ConsumptionResponseSerializer
+from .serializers import RoomLatestReadingSerializer, MeterReadingCreateSerializer, ConsumptionResponseSerializer, \
+    LatestReadingUpdateSerializer
 from ..models import MeterReading
 from ..services import get_all_rooms_consumption
 
@@ -33,6 +35,22 @@ class RoomLatestReadingListView(generics.ListAPIView):
                 output_field=DecimalField()
             )
         )
+
+
+class LatestReadingUpdateView(APIView):
+    """
+    PATCH: исправить последнее показание комнаты (kwt_count и, при необходимости, date).
+    Только самая свежая запись комнаты — старые не редактируются.
+    """
+    def patch(self, request: Request, room_id: str):
+        room = get_object_or_404(Room, pk=room_id, type_watt_counter='M')
+        reading = MeterReading.objects.filter(room=room).order_by('-date').first()
+        if reading is None:
+            return Response({'detail': 'Для этой комнаты ещё нет показаний.'}, status=status.HTTP_404_NOT_FOUND)
+        serializer = LatestReadingUpdateSerializer(reading, data=request.data, context={'request': request})
+        serializer.is_valid(raise_exception=True)
+        reading = serializer.save()
+        return Response({'shortname': room.shortname, 'date': reading.date, 'kwt_count': reading.kwt_count})
 
 
 class MeterReadingBulkCreateView(generics.CreateAPIView):

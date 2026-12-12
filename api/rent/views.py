@@ -1,6 +1,7 @@
 import calendar
 from datetime import date
 
+from dateutil.relativedelta import relativedelta
 from django.db.models import Max, Prefetch, Q, Count
 from django.db.models.functions import Coalesce
 from rest_framework import status, serializers, generics
@@ -54,25 +55,41 @@ class PaymentListAPIView(generics.ListAPIView):
         return qs
 
 
+class RoomPaymentsPagination(PageNumberPagination):
+    page_size = 10
+
+
 class RoomPaymentsAPIView(APIView):
-    pagination_class = PaymentsPagination
+    pagination_class = RoomPaymentsPagination
+    RECENT_MONTHS = 3
 
     def get(self, request: Request, room_id: str):
         """
-        Все оплаты по комнате (по всем договорам, не только текущему — чтобы были видны и
-        оплаты прошлых арендаторов), с пагинацией и фамилией клиента на каждой записи.
+        Оплаты по комнате, с пагинацией и фамилией клиента на каждой записи.
+        ?scope=current (по умолчанию) — только по текущему (активному) договору за последние 3 месяца;
+        ?scope=all — все оплаты по комнате, включая прошлые договоры/арендаторов.
         """
         room = get_object_or_404(Room, pk=room_id)
         active_contract = Contract.objects.filter(room=room, status='A').order_by('-date_begin').first()
+        scope = request.query_params.get('scope', 'current')
 
-        payments = Payment.objects.filter(room=room).select_related('contract__contact').order_by('-date', '-time')
+        payments = Payment.objects.filter(room=room)
+        if scope != 'all':
+            if active_contract:
+                since = date.today() - relativedelta(months=self.RECENT_MONTHS)
+                payments = payments.filter(contract=active_contract, date__gte=since)
+            else:
+                payments = payments.none()
+        payments = payments.select_related('contract__contact').order_by('-date', '-time')
+
         paginator = self.pagination_class()
         page = paginator.paginate_queryset(payments, request, view=self)
         serializer = RoomPaymentSerializer(page, many=True, context={'request': request})
         paginated_payments = paginator.get_paginated_response(serializer.data).data
 
         contract_data = ContractSerializer(active_contract).data if active_contract else None
-        return Response({'contract': contract_data, 'payments': paginated_payments})
+        return Response({'contract': contract_data, 'scope': 'all' if scope == 'all' else 'current',
+                         'payments': paginated_payments})
 
     def post(self, request: Request, room_id: str):
         """
