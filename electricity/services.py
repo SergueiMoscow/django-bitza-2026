@@ -66,9 +66,18 @@ def calculate_readings_by_room_and_date(room_id: str, date: date) -> float | Non
         # Есть показания за запрашиваемый день
         return readings_before.kwt_count
     readings_after = get_next_readings_by_room_and_date(room_id=room_id, date=date)
-    if readings_after is None:
-        # Если после даты показаний нет - возвращаем последние
-        return readings_before.kwt_count
+    if readings_after.date == readings_before.date:
+        # Дата дальше последнего показания (fallback вернул его же): экстраполируем
+        # по среднесуточному расходу последнего интервала. Без этого конец окна
+        # «обрезался» бы последним показанием и расход после него считался бы нулём.
+        previous = MeterReading.objects.filter(
+            room_id=room_id, date__lt=readings_before.date
+        ).order_by('-date').first()
+        if previous is None:
+            return readings_before.kwt_count
+        days = (readings_before.date - previous.date).days
+        daily_average_consumption = (readings_before.kwt_count - previous.kwt_count) / days
+        return readings_before.kwt_count + daily_average_consumption * (date - readings_before.date).days
     # Если есть до и после - вычисляем среднее на дату
     count_days_between_readings = readings_after.date - readings_before.date
     daily_average_consumption = (readings_after.kwt_count - readings_before.kwt_count) / count_days_between_readings.days

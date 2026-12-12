@@ -1,4 +1,5 @@
 import os
+from bisect import bisect_left
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -7,7 +8,7 @@ from django.core.management.base import BaseCommand
 from django.utils import timezone
 
 from electricity.models import MeterReading
-from rent.models import Contract, Room
+from rent.models import Room
 
 MOSCOW = ZoneInfo('Europe/Moscow')
 
@@ -17,28 +18,15 @@ ROOM_NAME_OVERRIDES = {
     'Д.00': 'Сруб',
 }
 
-# Насколько далеко от целевой даты (день оплаты / еженедельная точка) можно искать
-# ближайшую реальную запись в bitza_ha. Точность тут не критична.
+# Насколько далеко от целевой даты можно искать ближайшую реальную запись в bitza_ha.
 SEARCH_WINDOW_DAYS = 10
-
-# Каданс для периодов, когда у комнаты нет договора (например, комната переоборудована
-# под котельную и никогда не будет сдаваться, но счётчик есть и его нужно отслеживать).
-WEEKLY_GAP_DAYS = 7
-
-
-def add_month(d: date) -> date:
-    return (d.replace(day=28) + timedelta(days=4)).replace(day=1)
-
-
-def last_day_of_month(d: date) -> date:
-    return add_month(d) - timedelta(days=1)
 
 
 class Command(BaseCommand):
     help = (
-        'Импортирует/синхронизирует показания автоматических (Zigbee) счётчиков из внешней БД '
-        'bitza_ha в MeterReading. Для комнат с активным договором — раз в месяц на день оплаты, '
-        'для периодов без договора — раз в неделю. Идемпотентно, можно гонять по крону.'
+        'Импортирует показания автоматических (Zigbee) счётчиков из внешней БД bitza_ha '
+        'в MeterReading — по одному показанию на день (ближайшее к полудню МСК). '
+        'Дни оплаты по договорам входят как обычные дни. Идемпотентно, запускается ежедневно по крону.'
     )
 
     def add_arguments(self, parser):
@@ -65,12 +53,12 @@ class Command(BaseCommand):
                     return
                 data_start = timezone.localtime(row[0], MOSCOW).date()
                 today = timezone.localdate()
+                targets = self._build_target_dates(data_start, today)
 
                 total_written = 0
                 total_skipped = 0
                 for room in Room.objects.filter(type_watt_counter='A').order_by('shortname'):
                     ha_room_name = ROOM_NAME_OVERRIDES.get(room.shortname, room.shortname)
-                    targets = self._build_target_dates(room, data_start, today)
                     written, skipped = self._import_room(cur, room, ha_room_name, targets, dry_run)
                     total_written += written
                     total_skipped += skipped
@@ -86,77 +74,43 @@ class Command(BaseCommand):
             f'Готово{suffix}. Всего записано/обновлено: {total_written}, пропущено: {total_skipped}'
         ))
 
-    def _build_target_dates(self, room: Room, data_start: date, today: date) -> list[date]:
-        """
-        Даты-кандидаты для снятия показаний:
-        - раз в месяц на pay_day — пока по комнате есть договор (любого статуса, за период его действия)
-        - раз в неделю — для промежутков внутри [data_start, today], не покрытых ни одним договором
-        """
-        contracts = list(Contract.objects.filter(room=room).order_by('date_begin'))
-
-        covered_days: set[date] = set()
-        monthly_targets: set[date] = set()
-
-        for c in contracts:
-            start = max(c.date_begin, data_start)
-            end = today if c.status == 'A' else (c.close_date or c.date_end or today)
-            end = min(end, today)
-            if start > end:
-                continue
-
-            d = start
-            while d <= end:
-                covered_days.add(d)
-                d += timedelta(days=1)
-
-            month_cursor = start.replace(day=1)
-            while month_cursor <= end:
-                day = min(c.pay_day, last_day_of_month(month_cursor).day)
-                target = month_cursor.replace(day=day)
-                if start <= target <= end:
-                    monthly_targets.add(target)
-                month_cursor = add_month(month_cursor)
-
-        weekly_targets: set[date] = set()
-        gap_start = None
-        d = data_start
-        while d <= today:
-            if d not in covered_days:
-                if gap_start is None:
-                    gap_start = d
-                if (d - gap_start).days % WEEKLY_GAP_DAYS == 0:
-                    weekly_targets.add(d)
-            else:
-                gap_start = None
-            d += timedelta(days=1)
-
-        return sorted(monthly_targets | weekly_targets)
+    def _build_target_dates(self, data_start: date, today: date) -> list[date]:
+        # Каждый день периода: дневные точки дают точный расход за любое окно,
+        # точки на pay_day и недельные точки для пустых комнат входят в них как обычные дни.
+        return [data_start + timedelta(days=i) for i in range((today - data_start).days + 1)]
 
     def _import_room(self, cur, room: Room, ha_room_name: str, targets: list[date], dry_run: bool):
-        written = 0
+        # Все записи комнаты одним запросом; ближайшую к полудню ищем бинарным поиском,
+        # чтобы не ходить в HA по запросу на каждую дату.
+        cur.execute(
+            'SELECT recorded_at, energy_kwh FROM meter_readings WHERE room = %s ORDER BY recorded_at',
+            (ha_room_name,),
+        )
+        rows = cur.fetchall()
+        timestamps = [row[0] for row in rows]
+
+        # Несколько целевых дат могут попасть на одну реальную запись (пропуски в данных) —
+        # пишем по дате РЕАЛЬНОГО снятия показания, дедуплицируя.
+        by_date: dict[date, object] = {}
         skipped = 0
         for target_date in targets:
             target_ts = datetime(target_date.year, target_date.month, target_date.day, 12, 0, 0, tzinfo=MOSCOW)
-            window_start = target_ts - timedelta(days=SEARCH_WINDOW_DAYS)
-            window_end = target_ts + timedelta(days=SEARCH_WINDOW_DAYS)
-            cur.execute(
-                """
-                SELECT recorded_at, energy_kwh
-                FROM meter_readings
-                WHERE room = %s AND recorded_at BETWEEN %s AND %s
-                ORDER BY ABS(EXTRACT(EPOCH FROM (recorded_at - %s)))
-                LIMIT 1
-                """,
-                (ha_room_name, window_start, window_end, target_ts),
-            )
-            row = cur.fetchone()
-            if row is None:
+            i = bisect_left(timestamps, target_ts)
+            best = None
+            best_diff = None
+            for row in rows[max(0, i - 1):i + 1]:
+                diff = abs(row[0] - target_ts)
+                if diff <= timedelta(days=SEARCH_WINDOW_DAYS) and (best_diff is None or diff < best_diff):
+                    best, best_diff = row, diff
+            if best is None:
                 skipped += 1
                 continue
-            recorded_at, energy_kwh = row
-            # Пишем ДАТУ РЕАЛЬНОГО снятия показаний, а не расчётную целевую дату —
-            # так показания не врут о том, когда они сняты на самом деле.
+            recorded_at, energy_kwh = best
             actual_date = timezone.localtime(recorded_at, MOSCOW).date()
+            by_date[actual_date] = energy_kwh
+
+        written = 0
+        for actual_date, energy_kwh in sorted(by_date.items()):
             if not dry_run:
                 MeterReading.objects.update_or_create(
                     room=room,

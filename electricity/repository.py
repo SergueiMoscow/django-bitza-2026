@@ -79,7 +79,7 @@ def get_next_readings_by_room_and_date(room_id: str, date: date) -> MeterReading
     if next_readings:
         return next_readings
     # Если не нашли - последние показания.
-    next_readings = MeterReading.objects.filter(room_id=room_id).order_by('-date').first()
+    return MeterReading.objects.filter(room_id=room_id).order_by('-date').first()
 
 
 def get_readings_by_period(room_id: str, date_begin: date | None = None, date_end: date | None = None):
