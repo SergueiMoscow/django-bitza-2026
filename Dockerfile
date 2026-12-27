@@ -1,6 +1,10 @@
 FROM python:3.12
 WORKDIR /app
 ENV PYTHONPATH=/app
+# poetry config пишется в ~/.config конкретного пользователя; контейнер работает от sergey,
+# а конфиг при сборке создаётся root — поэтому настройка задаётся env-переменной для всех.
+# Иначе poetry run python создаёт пустой venv и migrate падает с ModuleNotFoundError.
+ENV POETRY_VIRTUALENVS_CREATE=false
 # UID/GID 1000 совпадают с sergey на хосте — файлы в bind-mount создаются от sergey.
 RUN groupadd -g 1000 sergey && useradd -u 1000 -g 1000 -m sergey
 # supercronic — планировщик для непривилегированных контейнеров (обычный cron требует root).
