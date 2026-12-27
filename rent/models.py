@@ -499,6 +499,16 @@ class Contract(models.Model):
         default=None,
         help_text='NULL — пункт об электричестве в договоре не применяется',
     )
+    kwt_price = models.DecimalField(
+        max_digits=8,
+        decimal_places=2,
+        verbose_name='Тариф на электричество, руб/кВт·ч',
+        blank=True,
+        null=True,
+        default=None,
+        help_text='Тариф на момент заключения договора (фиксируется в бланке); '
+                  'начисления считаются по действующему тарифу из таблицы тарифов',
+    )
     contact = models.ForeignKey(
         Contact,
         on_delete=models.PROTECT,

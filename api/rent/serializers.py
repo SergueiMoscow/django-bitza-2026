@@ -180,7 +180,7 @@ class ContractCRUDSerializer(serializers.ModelSerializer):
         fields = [
             'number', 'date_begin', 'date_end', 'room', 'pay_day', 'price',
             'deposit', 'discount', 'contact', 'contact_name', 'status', 'close_date',
-            'form', 'free_kwt_limit',
+            'form', 'free_kwt_limit', 'kwt_price',
         ]
         read_only_fields = ['number']
 
@@ -205,7 +205,7 @@ class ContractCreateSerializer(serializers.ModelSerializer):
         model = Contract
         fields = [
             'number', 'date_begin', 'date_end', 'room', 'pay_day', 'price',
-            'deposit', 'discount', 'contact', 'duration_days', 'form', 'free_kwt_limit',
+            'deposit', 'discount', 'contact', 'duration_days', 'form', 'free_kwt_limit', 'kwt_price',
         ]
         read_only_fields = ['number']
         extra_kwargs = {'date_end': {'required': False}}

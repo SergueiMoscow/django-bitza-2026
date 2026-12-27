@@ -37,7 +37,7 @@ class ContactAdmin(admin.ModelAdmin):
 @admin.register(Contract)
 class ContractAdmin(admin.ModelAdmin):
     list_display = ['number', 'room', 'date_begin', 'pay_day', 'price', 'contact', 'status']
-    fields = ('number', 'room', 'date_begin', 'date_end', ('price', 'pay_day'), 'discount', 'free_kwt_limit', 'contact', 'status', 'close_date')
+    fields = ('number', 'room', 'date_begin', 'date_end', ('price', 'pay_day'), 'discount', 'free_kwt_limit', 'kwt_price', 'contact', 'status', 'close_date')
     list_filter = ('status',)
     search_fields = ('room__shortname', 'contact__surname', 'contact__name')
     ordering = ('-date_begin',)

@@ -201,12 +201,13 @@ class ContractFormSelectionTest(APITestCase):
     def test_create_contract_with_form_and_limit(self):
         res = self.client.post('/api/rent/contracts/', {
             'date_begin': '2026-12-01', 'room': '101', 'pay_day': 5, 'price': 10000,
-            'form': '2026 Сушков', 'free_kwt_limit': 120,
+            'form': '2026 Сушков', 'free_kwt_limit': 120, 'kwt_price': '5.50',
         }, format='json')
         self.assertEqual(res.status_code, 201, res.data)
         contract = Contract.objects.get(pk=res.data['number'])
         self.assertEqual(contract.form_id, '2026 Сушков')
         self.assertEqual(contract.free_kwt_limit, 120)
+        self.assertEqual(contract.kwt_price, Decimal('5.50'))
 
     def test_create_contract_without_form_uses_latest(self):
         res = self.client.post('/api/rent/contracts/', {
@@ -228,6 +229,7 @@ class ContractFormSelectionTest(APITestCase):
         contract = Contract.objects.create(
             number='2026-12-01-101', room=self.room, date_begin=date(2026, 12, 1),
             pay_day=5, price=10000, status='A', form_id='2026 Сушков', free_kwt_limit=120,
+            kwt_price=Decimal('5.50'),
         )
         html = render_to_string('contract_templates/Dogovor_Arendy_Bitza_2026.html', {
             'contract': contract, 'contact': contract.contact, 'room': contract.room,
@@ -235,6 +237,7 @@ class ContractFormSelectionTest(APITestCase):
         })
         self.assertIn('3.3.', html)
         self.assertIn('120 кВт·ч', html)
+        self.assertIn('тариф составляет 5,50 руб.', html)
         res = self.client.post('/api/rent/generate-contract-pdf/', {'contract_id': contract.number}, format='json')
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res['Content-Type'], 'application/pdf')
