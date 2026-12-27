@@ -18,6 +18,7 @@ from api.rent.serializers import RoomDebtSerializer, PaymentSerializer, RoomPaym
     RoomCRUDSerializer, ContractCRUDSerializer, ContractCreateSerializer, ContractFormSerializer
 from rent.mobile_services import get_summary_rooms
 from rent.models import Room, Contract, Payment, ContractPrint, Contact, Document, Building, ContractForm
+from rent.repository import get_vacant_rooms
 
 
 class RoomDebtListAPIView(APIView):
@@ -205,6 +206,15 @@ class BuildingDetailAPIView(generics.RetrieveUpdateAPIView):
 class RoomListCreateAPIView(generics.ListCreateAPIView):
     queryset = Room.objects.select_related('building').all()
     serializer_class = RoomCRUDSerializer
+
+
+class VacantRoomListAPIView(generics.ListAPIView):
+    """Свободные сдающиеся комнаты (status='A', без активного договора) для нового договора."""
+    serializer_class = RoomCRUDSerializer
+
+    def get_queryset(self):
+        shortnames = [shortname for shortname, _ in get_vacant_rooms()]
+        return Room.objects.filter(shortname__in=shortnames).select_related('building')
 
 
 class RoomDetailAPIView(generics.RetrieveUpdateAPIView):
