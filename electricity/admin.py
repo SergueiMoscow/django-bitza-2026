@@ -1,7 +1,7 @@
 # your_app/admin.py
 
 from django.contrib import admin
-from .models import MeterReading, Room
+from .models import MeterReading, Room, ElectricityTariff, ElectricityFreeLimit
 
 @admin.register(MeterReading)
 class MeterReadingAdmin(admin.ModelAdmin):
@@ -19,3 +19,15 @@ class MeterReadingAdmin(admin.ModelAdmin):
 #     list_display = ('name', 'location')  # Замените на актуальные поля вашей модели
 #     search_fields = ('name',)
 #     ordering = ('name',)
+
+
+@admin.register(ElectricityTariff)
+class ElectricityTariffAdmin(admin.ModelAdmin):
+    list_display = ('date_begin', 'price')
+    ordering = ('-date_begin',)
+
+
+@admin.register(ElectricityFreeLimit)
+class ElectricityFreeLimitAdmin(admin.ModelAdmin):
+    list_display = ('date_begin', 'limit_with_washing_machine', 'limit_without_washing_machine')
+    ordering = ('-date_begin',)

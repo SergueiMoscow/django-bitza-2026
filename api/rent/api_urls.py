@@ -5,7 +5,7 @@ from api.rent.views import RoomDebtListAPIView, RoomPaymentsAPIView, PrintContra
     ContactListCreateAPIView, ContactDetailAPIView, ContactDocumentListCreateAPIView, DocumentDetailAPIView, \
     BuildingListCreateAPIView, BuildingDetailAPIView, RoomListCreateAPIView, RoomDetailAPIView, \
     ContractListCreateAPIView, ContractDetailAPIView, PaymentFieldSuggestionsView, PaymentListAPIView, \
-    IncomeBookAPIView
+    IncomeBookAPIView, ContractFormListView
 from api.rent.voice import VoiceCommandView, VoiceTranscribeView
 
 # from . import api_views
@@ -31,6 +31,7 @@ urlpatterns = [
     path('rooms/<str:shortname>/', RoomDetailAPIView.as_view(), name='room-detail'),
     path('contracts/', ContractListCreateAPIView.as_view(), name='contracts'),
     path('contracts/<str:number>/', ContractDetailAPIView.as_view(), name='contract-detail'),
+    path('contract-forms/', ContractFormListView.as_view(), name='contract-forms'),
     path('voice-command/', VoiceCommandView.as_view(), name='voice-command'),
     path('voice-transcribe/', VoiceTranscribeView.as_view(), name='voice-transcribe'),
 

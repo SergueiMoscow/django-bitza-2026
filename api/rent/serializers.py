@@ -1,7 +1,7 @@
 from rest_framework import serializers
 from rest_framework.generics import get_object_or_404
 
-from rent.models import Payment, Contract, BankAccount, Room, Contact, Document, Building
+from rent.models import Payment, Contract, BankAccount, Room, Contact, Document, Building, ContractForm
 from api.rent.rent_settings import CONTRACT_MAX_DURATION_DAYS
 from datetime import datetime, timedelta
 
@@ -160,7 +160,14 @@ class RoomCRUDSerializer(serializers.ModelSerializer):
             'shortname', 'name', 'building', 'floor', 'square',
             'price1', 'price2', 'description', 'status',
             'type_watt_counter', 'type_hot_water_counter', 'type_cold_water_counter',
+            'has_washing_machine',
         ]
+
+
+class ContractFormSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ContractForm
+        fields = ['name', 'description', 'status']
 
 
 class ContractCRUDSerializer(serializers.ModelSerializer):
@@ -173,6 +180,7 @@ class ContractCRUDSerializer(serializers.ModelSerializer):
         fields = [
             'number', 'date_begin', 'date_end', 'room', 'pay_day', 'price',
             'deposit', 'discount', 'contact', 'contact_name', 'status', 'close_date',
+            'form', 'free_kwt_limit',
         ]
         read_only_fields = ['number']
 
@@ -189,12 +197,15 @@ class ContractCreateSerializer(serializers.ModelSerializer):
     конкретную дату закрытия.
     """
     duration_days = serializers.IntegerField(required=False, write_only=True)
+    form = serializers.PrimaryKeyRelatedField(
+        queryset=ContractForm.objects.filter(status='A'), required=False,
+    )
 
     class Meta:
         model = Contract
         fields = [
             'number', 'date_begin', 'date_end', 'room', 'pay_day', 'price',
-            'deposit', 'discount', 'contact', 'duration_days',
+            'deposit', 'discount', 'contact', 'duration_days', 'form', 'free_kwt_limit',
         ]
         read_only_fields = ['number']
         extra_kwargs = {'date_end': {'required': False}}

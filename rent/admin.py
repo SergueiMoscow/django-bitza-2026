@@ -12,7 +12,7 @@ from django.contrib.auth.models import User
 
 @admin.register(Room)
 class RoomAdmin(admin.ModelAdmin):
-    list_display = ['shortname', 'building', 'square', 'floor', 'price1', 'description', 'status']
+    list_display = ['shortname', 'building', 'square', 'floor', 'price1', 'description', 'status', 'has_washing_machine']
     list_filter = ('building',)
     search_fields = ('shortname',)
 
@@ -37,7 +37,7 @@ class ContactAdmin(admin.ModelAdmin):
 @admin.register(Contract)
 class ContractAdmin(admin.ModelAdmin):
     list_display = ['number', 'room', 'date_begin', 'pay_day', 'price', 'contact', 'status']
-    fields = ('number', 'room', 'date_begin', 'date_end', ('price', 'pay_day'), 'discount', 'contact', 'status', 'close_date')
+    fields = ('number', 'room', 'date_begin', 'date_end', ('price', 'pay_day'), 'discount', 'free_kwt_limit', 'contact', 'status', 'close_date')
     list_filter = ('status',)
     search_fields = ('room__shortname', 'contact__surname', 'contact__name')
     ordering = ('-date_begin',)

@@ -3,8 +3,18 @@ from datetime import date as dt_date, date, timedelta
 
 from django.db.models import Q, Exists, OuterRef
 
-from electricity.models import MeterReading
+from electricity.models import MeterReading, ElectricityTariff, ElectricityFreeLimit
 from rent.models import Room
+
+
+def get_tariff_for_date(target_date: date) -> ElectricityTariff | None:
+    """Тариф, действующий на дату: последний с date_begin <= даты."""
+    return ElectricityTariff.objects.filter(date_begin__lte=target_date).order_by('-date_begin').first()
+
+
+def get_free_limit_for_date(target_date: date) -> ElectricityFreeLimit | None:
+    """Запись лимитов, действующая на дату: последняя с date_begin <= даты."""
+    return ElectricityFreeLimit.objects.filter(date_begin__lte=target_date).order_by('-date_begin').first()
 
 
 def get_rooms_with_watt_counter() -> List[Room]:

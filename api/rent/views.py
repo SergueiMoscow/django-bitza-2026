@@ -15,9 +15,9 @@ from rest_framework.parsers import MultiPartParser, FormParser
 from api.rent.contract_print_serializers import ContractPrintListSerializer, ContractPrintSerializer
 from api.rent.serializers import RoomDebtSerializer, PaymentSerializer, RoomPaymentSerializer, \
     ContractSerializer, PaymentCreateSerializer, ContactSerializer, DocumentSerializer, BuildingCRUDSerializer, \
-    RoomCRUDSerializer, ContractCRUDSerializer, ContractCreateSerializer
+    RoomCRUDSerializer, ContractCRUDSerializer, ContractCreateSerializer, ContractFormSerializer
 from rent.mobile_services import get_summary_rooms
-from rent.models import Room, Contract, Payment, ContractPrint, Contact, Document, Building
+from rent.models import Room, Contract, Payment, ContractPrint, Contact, Document, Building, ContractForm
 
 
 class RoomDebtListAPIView(APIView):
@@ -219,6 +219,12 @@ class ContractListCreateAPIView(generics.ListCreateAPIView):
 
     def get_serializer_class(self):
         return ContractCreateSerializer if self.request.method == 'POST' else ContractCRUDSerializer
+
+
+class ContractFormListView(generics.ListAPIView):
+    """Активные бланки договоров для выбора при создании договора (новые первыми)."""
+    serializer_class = ContractFormSerializer
+    queryset = ContractForm.objects.filter(status='A')
 
 
 class ContractDetailAPIView(generics.RetrieveUpdateAPIView):

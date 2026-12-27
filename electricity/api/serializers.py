@@ -1,7 +1,7 @@
 from rest_framework import serializers
 from django.utils import timezone
 
-from electricity.models import MeterReading
+from electricity.models import MeterReading, ElectricityTariff, ElectricityFreeLimit
 from rent.models import Room
 
 
@@ -90,3 +90,37 @@ class ConsumptionResponseSerializer(serializers.Serializer):
     date_begin = serializers.DateField()
     date_end = serializers.DateField()
     results = RoomConsumptionSerializer(many=True)
+
+
+class ElectricityTariffSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ElectricityTariff
+        fields = ['id', 'date_begin', 'price']
+
+
+class ElectricityFreeLimitSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ElectricityFreeLimit
+        fields = ['id', 'date_begin', 'limit_with_washing_machine', 'limit_without_washing_machine']
+
+    def validate(self, attrs):
+        if attrs.get('limit_with_washing_machine', 0) < attrs.get('limit_without_washing_machine', 0):
+            raise serializers.ValidationError(
+                'Лимит со стиральной машиной не может быть меньше лимита без неё.'
+            )
+        return attrs
+
+
+class MonthParamSerializer(serializers.Serializer):
+    month = serializers.RegexField(r'^\d{4}-(0[1-9]|1[0-2])$')
+
+    def validated_month(self) -> tuple[int, int]:
+        year, month = self.validated_data['month'].split('-')
+        return int(year), int(month)
+
+
+class ElectricityPaymentCreateSerializer(serializers.Serializer):
+    contract = serializers.CharField(max_length=20)
+    month = serializers.RegexField(r'^\d{4}-(0[1-9]|1[0-2])$')
+    bank_account = serializers.CharField(max_length=20, required=False, allow_blank=True, allow_null=True)
+    date = serializers.DateField(required=False)

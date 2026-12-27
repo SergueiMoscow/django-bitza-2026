@@ -170,6 +170,11 @@ class Room(models.Model):
         default='N',
         verbose_name='Счётчик холодной воды',
     )
+    has_washing_machine = models.BooleanField(
+        default=False,
+        verbose_name='Стиральная машина',
+        help_text='Влияет на бесплатный лимит электричества при создании договора',
+    )
     created_at = models.DateTimeField(
         verbose_name='Создано',
         auto_now_add=True,
@@ -487,6 +492,13 @@ class Contract(models.Model):
         verbose_name='Скидка',
         default=0
     )
+    free_kwt_limit = models.IntegerField(
+        verbose_name='Бесплатный лимит кВт·ч/мес',
+        blank=True,
+        null=True,
+        default=None,
+        help_text='NULL — пункт об электричестве в договоре не применяется',
+    )
     contact = models.ForeignKey(
         Contact,
         on_delete=models.PROTECT,
@@ -609,6 +621,7 @@ class Payment(models.Model):
         ('Man', 'Ручной ввод'),
         ('Alq', 'Аренда'),
         ('Aju', 'Корректировка'),
+        ('Ele', 'Электричество'),
     ]
 
     type = models.CharField(

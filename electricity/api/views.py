@@ -11,11 +11,12 @@ from django.db.models import Value, DecimalField
 from rest_framework.status import HTTP_500_INTERNAL_SERVER_ERROR
 from rest_framework.views import APIView
 
-from rent.models import Room
+from rent.models import Room, Contract
 from .serializers import RoomLatestReadingSerializer, MeterReadingCreateSerializer, ConsumptionResponseSerializer, \
-    LatestReadingUpdateSerializer
-from ..models import MeterReading
-from ..services import get_all_rooms_consumption
+    LatestReadingUpdateSerializer, ElectricityTariffSerializer, ElectricityFreeLimitSerializer, \
+    MonthParamSerializer, ElectricityPaymentCreateSerializer
+from ..models import MeterReading, ElectricityTariff, ElectricityFreeLimit
+from ..services import get_all_rooms_consumption, get_month_charges, create_electricity_payment
 
 
 class RoomLatestReadingListView(generics.ListAPIView):
@@ -110,3 +111,60 @@ class RoomsConsumptionView(APIView):
             return Response(serializer.data)
         else:
             return Response(serializer.errors, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class ElectricityTariffListCreateView(generics.ListCreateAPIView):
+    queryset = ElectricityTariff.objects.all()
+    serializer_class = ElectricityTariffSerializer
+
+
+class ElectricityTariffDestroyView(generics.DestroyAPIView):
+    queryset = ElectricityTariff.objects.all()
+    serializer_class = ElectricityTariffSerializer
+
+
+class ElectricityFreeLimitListCreateView(generics.ListCreateAPIView):
+    queryset = ElectricityFreeLimit.objects.all()
+    serializer_class = ElectricityFreeLimitSerializer
+
+
+class ElectricityFreeLimitDestroyView(generics.DestroyAPIView):
+    queryset = ElectricityFreeLimit.objects.all()
+    serializer_class = ElectricityFreeLimitSerializer
+
+
+class MonthChargesView(APIView):
+    """Начисления за электричество по всем действующим договорам с лимитом за месяц (?month=YYYY-MM)."""
+
+    def get(self, request: Request):
+        month_str = request.query_params.get('month') or timezone.localdate().strftime('%Y-%m')
+        serializer = MonthParamSerializer(data={'month': month_str})
+        serializer.is_valid(raise_exception=True)
+        year, month = serializer.validated_month()
+        return Response({'month': month_str, 'results': get_month_charges(year, month)})
+
+
+class ElectricityPaymentCreateView(APIView):
+    """Фиксация оплаты электричества за месяц: сумма пересчитывается на сервере."""
+
+    def post(self, request: Request):
+        serializer = ElectricityPaymentCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        contract = get_object_or_404(Contract, pk=serializer.validated_data['contract'])
+        year, month = map(int, serializer.validated_data['month'].split('-'))
+        try:
+            payment = create_electricity_payment(
+                contract, year, month, request.user,
+                bank_account=serializer.validated_data.get('bank_account'),
+                payment_date=serializer.validated_data.get('date'),
+            )
+        except ValueError as e:
+            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({
+            'room': payment.room_id,
+            'contract': payment.contract_id,
+            'date': payment.date,
+            'amount': payment.amount,
+            'total': payment.total,
+            'concept': payment.concept,
+        }, status=status.HTTP_201_CREATED)
