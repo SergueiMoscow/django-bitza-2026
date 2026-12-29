@@ -1,17 +1,12 @@
 from datetime import date
 
-from dateutil.relativedelta import relativedelta
 from django.contrib.auth.models import User
+from django.test import override_settings
 from rest_framework.test import APITestCase
 
-from clients.services import LOGIN_ERRORS, get_contract_electricity_history
+from clients.services import LOGIN_ERRORS
 from clients.tokens import ClientAccessToken
 from rent.models import Contact, Contract, Payment, normalize_phone, normalize_passport_password
-
-
-def current_month() -> tuple[int, int]:
-    d = date.today().replace(day=1)
-    return d.year, d.month
 
 
 class NormalizationTest(APITestCase):
@@ -60,6 +55,56 @@ class ClientLoginTest(APITestCase):
         res = self.login('89991234567', '0000000000')
         self.assertEqual(res.status_code, 400)
         self.assertEqual(res.data['detail'], LOGIN_ERRORS['wrong_password'])
+
+    def test_login_with_country_code_prefix(self):
+        # Фронтенд шлёт "7"+локальные цифры; полный ввод с "+7" тоже должен проходить.
+        res = self.login('79991234567', '1234567890')
+        self.assertEqual(res.status_code, 200, res.data)
+        res = self.login('+79991234567', '1234567890')
+        self.assertEqual(res.status_code, 200, res.data)
+
+
+class ClientLoginReportedCaseTest(APITestCase):
+    """Точный кейс из бага: телефон +7 (999) 123-45-67, пароль = серия 1234 + номер 123456."""
+
+    def setUp(self):
+        self.contact = Contact.objects.create(
+            surname='Тестовый', name='Клиент Системович', phone='+79991234567',
+            doc_series='1234', doc_number='123456',
+        )
+
+    def test_login_reported_case(self):
+        res = self.client.post('/api/clients/login/', {
+            'phone': '79991234567', 'password': '1234123456',
+        }, format='json')
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertIn('access', res.data)
+        self.assertEqual(res.data['contact']['id'], self.contact.id)
+
+    def test_login_reported_case_full_phone(self):
+        res = self.client.post('/api/clients/login/', {
+            'phone': '+79991234567', 'password': '1234123456',
+        }, format='json')
+        self.assertEqual(res.status_code, 200, res.data)
+
+
+class ClientHostHeaderTest(APITestCase):
+    """Запрос на клиентский домен (bytza.ru/bytza.com) должен приниматься — в ALLOWED_HOSTS
+    бэкенда обязаны быть эти домены (иначе Django отдаёт 400 DisallowedHost)."""
+
+    def setUp(self):
+        Contact.objects.create(
+            surname='Тестовый', name='Клиент', phone='+79991234567',
+            doc_series='1234', doc_number='123456',
+        )
+
+    @override_settings(ALLOWED_HOSTS=['testserver', 'bytza.ru', 'bytza.com'])
+    def test_login_accepted_from_client_domain(self):
+        res = self.client.post('/api/clients/login/', {
+            'phone': '79991234567', 'password': '1234123456',
+        }, format='json', HTTP_HOST='bytza.ru')
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertIn('access', res.data)
 
 
 class ClientAuthTest(APITestCase):
