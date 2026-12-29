@@ -26,6 +26,7 @@ urlpatterns = [
     path('api/', include('api.api_urls', namespace='api')),
     path('api/electricity/', include('electricity.api.urls', namespace='electricity_api')),
     path('api/gas/', include('gas.api.urls', namespace='gas_api')),
+    path('api/clients/', include('clients.api.urls', namespace='clients_api')),
 
     path(settings.DEPLOY_ENDPOINT, views.deploy, name='deploy'),
 ]

@@ -27,6 +27,7 @@ INSTALLED_APPS = [
     'work',
     'electricity',
     'gas',
+    'clients',
     'api',
     'django.contrib.admin',
     'django.contrib.auth',
@@ -170,6 +171,9 @@ S3_ACCESS_KEY = env('S3_ACCESS')
 S3_SECRET_KEY = env('S3_SECRET')
 S3_REGION = env('S3_REGION')
 NORM_MONTH_KWT = env.int('NORM_MONTH_KWT', 80)
+
+# Личный кабинет арендатора (clients): срок жизни клиентского access-токена.
+CLIENT_ACCESS_TOKEN_LIFETIME_DAYS = env.int('CLIENT_ACCESS_TOKEN_LIFETIME_DAYS', 30)
 
 # myproject/settings.py
 

@@ -1,3 +1,4 @@
+import re
 from datetime import datetime
 
 from django.contrib.auth.models import User
@@ -6,6 +7,36 @@ from django.core.validators import MinValueValidator, MaxValueValidator
 from django.db.models import Q, Subquery
 
 from rent.storage_backends import DocumentStorage
+
+
+def normalize_phone(value) -> str | None:
+    """
+    Канонический вид телефона для логина: '+7XXXXXXXXXX' для российских номеров,
+    чистые цифры — для прочих. Ввод через '8' трактуется как '+7', 10 цифр — дополняются '7'.
+    Возвращает None, если цифр нет.
+    """
+    if not value:
+        return None
+    digits = re.sub(r'\D', '', value)
+    if not digits:
+        return None
+    if len(digits) == 10:
+        digits = '7' + digits
+    elif len(digits) == 11 and digits[0] in ('7', '8'):
+        digits = '7' + digits[1:]
+    else:
+        return digits
+    return '+7' + digits[1:]
+
+
+def normalize_passport_password(doc_series, doc_number) -> str | None:
+    """
+    Пароль по умолчанию — серия + номер паспорта без разделителя. Убираем пробелы,
+    приводим к верхнему регистру (номер бывает буквенно-цифровым). None — данных нет.
+    """
+    raw = f'{doc_series or ""}{doc_number or ""}'
+    cleaned = raw.replace(' ', '').upper()
+    return cleaned or None
 
 
 def get_latest_contract_form():
@@ -360,6 +391,18 @@ class Contact(models.Model):
         verbose_name='Телефон',
         blank=True,
         null=True
+    )
+    client_password_hash = models.CharField(
+        max_length=255,
+        verbose_name='Хэш пароля кабинета',
+        blank=True,
+        null=True,
+        help_text='NULL — пароль = серия + номер паспорта',
+    )
+    token_version = models.IntegerField(
+        default=0,
+        verbose_name='Версия токена',
+        help_text='Инкремент при смене пароля — обесценивает ранее выданные токены',
     )
     country = models.CharField(
         max_length=50,

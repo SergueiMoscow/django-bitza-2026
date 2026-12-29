@@ -1,7 +1,7 @@
 from rest_framework import serializers
 from rest_framework.generics import get_object_or_404
 
-from rent.models import Payment, Contract, BankAccount, Room, Contact, Document, Building, ContractForm
+from rent.models import Payment, Contract, BankAccount, Room, Contact, Document, Building, ContractForm, normalize_phone
 from api.rent.rent_settings import CONTRACT_MAX_DURATION_DAYS
 from datetime import datetime, timedelta
 
@@ -138,6 +138,12 @@ class ContactSerializer(serializers.ModelSerializer):
             'document_name', 'doc_series', 'doc_number', 'doc_date', 'doc_issued',
             'address1', 'address2', 'city', 'country', 'email', 'phone', 'notes',
         ]
+
+    def validate_phone(self, value):
+        normalized = normalize_phone(value)
+        if value and not normalized:
+            raise serializers.ValidationError('Телефон должен содержать цифры.')
+        return normalized
 
 
 class DocumentSerializer(serializers.ModelSerializer):
