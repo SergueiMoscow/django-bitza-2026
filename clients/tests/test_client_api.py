@@ -6,6 +6,7 @@ from rest_framework.test import APITestCase
 
 from clients.services import LOGIN_ERRORS
 from clients.tokens import ClientAccessToken
+from electricity.models import MeterReading
 from rent.models import Contact, Contract, Payment, normalize_phone, normalize_passport_password
 
 
@@ -187,6 +188,22 @@ class ClientDataScopeTest(APITestCase):
         row = results[0]
         for key in ('month', 'consumption', 'paid', 'amount'):
             self.assertIn(key, row)
+
+    def test_electricity_history_includes_readings(self):
+        month_start = date.today().replace(day=1)
+        contract = self.make_contract('C-7', self.contact, date_begin=month_start)
+        MeterReading.objects.create(room=self.room, date=month_start, kwt_count=1000, user=None)
+        MeterReading.objects.create(room=self.room, date=date.today(), kwt_count=1150, user=None)
+        res = self.client.get('/api/clients/contracts/C-7/electricity/', HTTP_AUTHORIZATION=self.auth)
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertIn('initial_reading', res.data)
+        self.assertIn('current_reading', res.data)
+        self.assertEqual(res.data['initial_reading']['kwt_count'], 1000.0)
+        self.assertEqual(res.data['current_reading']['kwt_count'], 1150.0)
+        row = res.data['results'][0]
+        self.assertEqual(row['reading_start'], 1000.0)
+        self.assertEqual(row['reading_end'], 1150.0)
+        self.assertAlmostEqual(row['consumption'], 150.0)
 
 
 class ClientChangePasswordTest(APITestCase):

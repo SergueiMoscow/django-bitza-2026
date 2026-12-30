@@ -80,7 +80,9 @@ class ClientContractElectricityView(APIView):
 
     def get(self, request, number):
         contract = get_object_or_404(Contract, number=number, contact=request.user)
-        return Response({'contract': number, 'results': get_contract_electricity_history(contract)})
+        data = get_contract_electricity_history(contract)
+        data['contract'] = number
+        return Response(data)
 
 
 class ClientChangePasswordView(APIView):

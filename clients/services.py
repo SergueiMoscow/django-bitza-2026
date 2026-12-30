@@ -3,7 +3,11 @@ from datetime import date
 from django.contrib.auth.hashers import check_password, make_password
 from django.utils import timezone
 
-from electricity.services import get_contract_charge_for_month, get_room_consumption, month_concept
+from electricity.services import (
+    get_contract_charge_for_month,
+    month_concept,
+    calculate_readings_by_room_and_date,
+)
 from rent.models import Contact, Payment, normalize_phone, normalize_passport_password
 
 
@@ -62,14 +66,42 @@ def _month_period(contract, year, month, today):
     return period_begin, period_end
 
 
-def get_contract_electricity_history(contract) -> list[dict]:
-    """Помесячная история потребления/начислений электричества по договору."""
+def _reading_at(room_id: str, d: date) -> float | None:
+    value = calculate_readings_by_room_and_date(room_id, d)
+    if value is None:
+        return None
+    return round(float(value), 1)
+
+
+def get_contract_electricity_history(contract) -> dict:
+    """
+    Помесячная история электричества по договору: показания счётчика (начальное на дату
+    заезда, помесячные на конец периода, текущее) и начисления/потребление за каждый месяц.
+    """
     today = timezone.localdate()
-    if contract.room.type_watt_counter not in ('M', 'A'):
-        return []
+    room_id = contract.room.shortname
+    has_counter = contract.room.type_watt_counter in ('M', 'A')
+
+    initial_reading = current_reading = None
+    if has_counter:
+        initial = _reading_at(room_id, contract.date_begin)
+        if initial is not None:
+            initial_reading = {'date': contract.date_begin.isoformat(), 'kwt_count': initial}
+        current = _reading_at(room_id, today)
+        if current is not None:
+            current_reading = {'date': today.isoformat(), 'kwt_count': current}
+
     result = []
+    if not has_counter:
+        return {'initial_reading': initial_reading, 'current_reading': current_reading, 'results': result}
+
     year, month = contract.date_begin.year, contract.date_begin.month
     while (year, month) <= (today.year, today.month):
+        period = _month_period(contract, year, month, today)
+        reading_start = reading_end = None
+        if period:
+            reading_start = _reading_at(room_id, period[0])
+            reading_end = _reading_at(room_id, period[1])
         charge = get_contract_charge_for_month(contract, year, month)
         if charge is not None:
             consumption = charge['consumption']
@@ -77,10 +109,11 @@ def get_contract_electricity_history(contract) -> list[dict]:
             tariff_price = charge['tariff_price']
             amount = charge['amount']
         else:
-            period = _month_period(contract, year, month, today)
-            consumption = None
-            if period:
-                consumption = round(get_room_consumption(contract.room.shortname, period[0], period[1]), 1)
+            consumption = (
+                round(reading_end - reading_start, 1)
+                if (reading_start is not None and reading_end is not None)
+                else None
+            )
             limit = contract.free_kwt_limit
             tariff_price = None
             amount = None
@@ -88,6 +121,8 @@ def get_contract_electricity_history(contract) -> list[dict]:
         paid = Payment.objects.filter(contract=contract, type='Ele', concept=concept)
         result.append({
             'month': f'{year:04d}-{month:02d}',
+            'reading_start': reading_start,
+            'reading_end': reading_end,
             'consumption': consumption,
             'limit': limit,
             'tariff_price': float(tariff_price) if tariff_price is not None else None,
@@ -98,4 +133,5 @@ def get_contract_electricity_history(contract) -> list[dict]:
         month += 1
         if month == 13:
             month, year = 1, year + 1
-    return result
+
+    return {'initial_reading': initial_reading, 'current_reading': current_reading, 'results': result}
