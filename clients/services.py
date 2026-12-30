@@ -99,9 +99,12 @@ def get_contract_electricity_history(contract) -> dict:
     while (year, month) <= (today.year, today.month):
         period = _month_period(contract, year, month, today)
         reading_start = reading_end = None
+        reading_start_date = reading_end_date = None
         if period:
             reading_start = _reading_at(room_id, period[0])
             reading_end = _reading_at(room_id, period[1])
+            reading_start_date = period[0].isoformat()
+            reading_end_date = period[1].isoformat()
         charge = get_contract_charge_for_month(contract, year, month)
         if charge is not None:
             consumption = charge['consumption']
@@ -122,7 +125,9 @@ def get_contract_electricity_history(contract) -> dict:
         result.append({
             'month': f'{year:04d}-{month:02d}',
             'reading_start': reading_start,
+            'reading_start_date': reading_start_date,
             'reading_end': reading_end,
+            'reading_end_date': reading_end_date,
             'consumption': consumption,
             'limit': limit,
             'tariff_price': float(tariff_price) if tariff_price is not None else None,

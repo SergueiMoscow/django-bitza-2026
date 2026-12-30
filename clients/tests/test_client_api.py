@@ -203,6 +203,8 @@ class ClientDataScopeTest(APITestCase):
         row = res.data['results'][0]
         self.assertEqual(row['reading_start'], 1000.0)
         self.assertEqual(row['reading_end'], 1150.0)
+        self.assertEqual(row['reading_start_date'], month_start.isoformat())
+        self.assertEqual(row['reading_end_date'], date.today().isoformat())
         self.assertAlmostEqual(row['consumption'], 150.0)
 
 
