@@ -1,6 +1,7 @@
 from datetime import date, datetime
 from decimal import Decimal, ROUND_HALF_UP
 
+from dateutil.relativedelta import relativedelta
 from django.contrib.auth.models import User
 from django.utils import timezone
 
@@ -107,31 +108,47 @@ def get_all_rooms_consumption(date_begin: date, date_end: date, sort_reverse: bo
     return sorted_result
 
 
-def month_concept(year: int, month: int) -> str:
-    return f'Электричество за {year:04d}-{month:02d}'
-
-
-def get_contract_charge_for_month(contract: Contract, year: int, month: int) -> dict | None:
+def get_contract_periods(contract: Contract, today: date | None = None) -> list[tuple[date, date]]:
     """
-    Начисление за электричество по договору за календарный месяц.
-    Границы периода — полдень: полный месяц считается с 1-го числа месяца по 1-е число
-    следующего (показания Zigbee снимаются в полдень). Период обрезается датами
-    заезда/выезда и сегодняшним днём (будущее не считаем).
+    Расчётные периоды договора, привязанные к дате заезда: [заезд, +1 месяц],
+    [+1 месяц, +2 месяца], и т.д. Последний период обрезается датой выезда и сегодняшним днём.
+    Границы — полдень соответствующих дат.
+    """
+    today = today or timezone.localdate()
+    periods: list[tuple[date, date]] = []
+    start = contract.date_begin
+    while start <= today:
+        end = start + relativedelta(months=1)
+        if contract.date_end and end > contract.date_end:
+            end = contract.date_end
+        if end > today:
+            end = today
+        if start >= end:
+            break
+        periods.append((start, end))
+        if end >= today or (contract.date_end and end >= contract.date_end):
+            break
+        start = end
+    return periods
+
+
+def period_concept(period_start: date, period_end: date) -> str:
+    return f'Электричество за {period_start:%d.%m.%Y}–{period_end:%d.%m.%Y}'
+
+
+def get_contract_charge_for_period(contract: Contract, period_start: date, period_end: date) -> dict | None:
+    """
+    Начисление за электричество по договору за расчётный период [period_start, period_end].
+    Границы периода — полдень (показания Zigbee снимаются в полдень).
     Лимит — полный месячный, без пропорций. При превышении оплачивается всё потребление
     по тарифу, действующему на конец периода (целиком на весь объём).
     None — договор не подлежит расчёту (нет счётчика/лимита или период пуст).
     """
     if contract.free_kwt_limit is None or contract.room.type_watt_counter not in ('M', 'A'):
         return None
-    month_start = date(year, month, 1)
-    next_month_start = date(year + 1, 1, 1) if month == 12 else date(year, month + 1, 1)
-    period_begin = max(month_start, contract.date_begin)
-    period_end = min(next_month_start, timezone.localdate())
-    if contract.date_end:
-        period_end = min(period_end, contract.date_end)
-    if period_begin > period_end:
+    if period_start >= period_end:
         return None
-    consumption = get_room_consumption(contract.room.shortname, period_begin, period_end)
+    consumption = get_room_consumption(contract.room.shortname, period_start, period_end)
     tariff = get_tariff_for_date(period_end)
     if tariff is None:
         amount = None
@@ -143,7 +160,7 @@ def get_contract_charge_for_month(contract: Contract, year: int, month: int) -> 
     return {
         'room': contract.room.shortname,
         'contract': contract.number,
-        'date_begin': period_begin,
+        'date_begin': period_start,
         'date_end': period_end,
         'consumption': round(float(consumption), 1),
         'limit': contract.free_kwt_limit,
@@ -152,16 +169,22 @@ def get_contract_charge_for_month(contract: Contract, year: int, month: int) -> 
     }
 
 
-def get_month_charges(year: int, month: int) -> list[dict]:
-    concept = month_concept(year, month)
+def get_current_period_charges(today: date | None = None) -> list[dict]:
+    """Начисления за текущий расчётный период по всем активным договорам с лимитом."""
+    today = today or timezone.localdate()
     result = []
     contracts = Contract.objects.filter(
         status='A', free_kwt_limit__isnull=False,
     ).select_related('room', 'contact')
     for contract in contracts:
-        charge = get_contract_charge_for_month(contract, year, month)
+        periods = get_contract_periods(contract, today)
+        if not periods:
+            continue
+        period_start, period_end = periods[-1]
+        charge = get_contract_charge_for_period(contract, period_start, period_end)
         if charge is None:
             continue
+        concept = period_concept(period_start, period_end)
         paid_payments = Payment.objects.filter(type='Ele', contract=contract, concept=concept)
         charge['paid'] = paid_payments.exists()
         charge['paid_amount'] = sum(p.total for p in paid_payments)
@@ -173,25 +196,30 @@ def get_month_charges(year: int, month: int) -> list[dict]:
     return sorted(result, key=lambda c: c['room'])
 
 
-def create_electricity_payment(contract: Contract, year: int, month: int, user: User,
+def create_electricity_payment(contract: Contract, user: User,
                                bank_account: str | None = None, payment_date: date | None = None) -> Payment:
     """
-    Фиксация оплаты электричества за месяц. Сумма пересчитывается на момент оплаты,
-    а не берётся из запроса. Повторная оплата того же месяца отклоняется.
+    Фиксация оплаты электричества за текущий расчётный период. Сумма пересчитывается
+    на момент оплаты, а не берётся из запроса. Повторная оплата того же периода отклоняется.
     """
-    charge = get_contract_charge_for_month(contract, year, month)
+    today = timezone.localdate()
+    periods = get_contract_periods(contract, today)
+    if not periods:
+        raise ValueError('Нет расчётного периода для оплаты')
+    period_start, period_end = periods[-1]
+    charge = get_contract_charge_for_period(contract, period_start, period_end)
     if charge is None or charge['tariff_price'] is None:
         raise ValueError('Начисление не рассчитано: нет счётчика, лимита или тарифа на конец периода')
     if not charge['amount']:
-        raise ValueError('За этот месяц начислений нет — потребление не превысило лимит')
-    concept = month_concept(year, month)
+        raise ValueError('За этот период начислений нет — потребление не превысило лимит')
+    concept = period_concept(period_start, period_end)
     if Payment.objects.filter(type='Ele', contract=contract, concept=concept).exists():
-        raise ValueError('Электричество за этот месяц уже оплачено')
+        raise ValueError('Электричество за этот период уже оплачено')
     return Payment.objects.create(
         type='Ele',
         contract=contract,
         room=contract.room,
-        date=payment_date or timezone.localdate(),
+        date=payment_date or today,
         amount=charge['amount'],
         discount=0,
         total=charge['amount'],

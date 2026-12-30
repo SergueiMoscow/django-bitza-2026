@@ -186,7 +186,7 @@ class ClientDataScopeTest(APITestCase):
         results = res.data['results']
         self.assertGreaterEqual(len(results), 1)
         row = results[0]
-        for key in ('month', 'consumption', 'paid', 'amount'):
+        for key in ('period_start', 'period_end', 'consumption', 'paid', 'amount'):
             self.assertIn(key, row)
 
     def test_electricity_history_includes_readings(self):
@@ -203,8 +203,8 @@ class ClientDataScopeTest(APITestCase):
         row = res.data['results'][0]
         self.assertEqual(row['reading_start'], 1000.0)
         self.assertEqual(row['reading_end'], 1150.0)
-        self.assertEqual(row['reading_start_date'], month_start.isoformat())
-        self.assertEqual(row['reading_end_date'], date.today().isoformat())
+        self.assertEqual(row['period_start'], month_start.isoformat())
+        self.assertEqual(row['period_end'], date.today().isoformat())
         self.assertAlmostEqual(row['consumption'], 150.0)
 
 

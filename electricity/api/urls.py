@@ -2,7 +2,7 @@ from django.urls import path
 from .views import RoomLatestReadingListView, MeterReadingBulkCreateView, RoomsConsumptionView, LatestReadingUpdateView, \
     ElectricityTariffListCreateView, ElectricityTariffDestroyView, \
     ElectricityFreeLimitListCreateView, ElectricityFreeLimitDestroyView, \
-    MonthChargesView, ElectricityPaymentCreateView
+    CurrentChargesView, ElectricityPaymentCreateView
 
 app_name = 'electricity_api'
 
@@ -15,6 +15,6 @@ urlpatterns = [
     path('tariffs/<int:pk>/', ElectricityTariffDestroyView.as_view(), name='tariff-delete'),
     path('limits/', ElectricityFreeLimitListCreateView.as_view(), name='free-limits'),
     path('limits/<int:pk>/', ElectricityFreeLimitDestroyView.as_view(), name='free-limit-delete'),
-    path('charges/', MonthChargesView.as_view(), name='month-charges'),
-    path('charges/pay/', ElectricityPaymentCreateView.as_view(), name='pay-month-charge'),
+    path('charges/', CurrentChargesView.as_view(), name='charges'),
+    path('charges/pay/', ElectricityPaymentCreateView.as_view(), name='pay-charge'),
 ]

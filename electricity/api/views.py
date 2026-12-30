@@ -14,9 +14,9 @@ from rest_framework.views import APIView
 from rent.models import Room, Contract
 from .serializers import RoomLatestReadingSerializer, MeterReadingCreateSerializer, ConsumptionResponseSerializer, \
     LatestReadingUpdateSerializer, ElectricityTariffSerializer, ElectricityFreeLimitSerializer, \
-    MonthParamSerializer, ElectricityPaymentCreateSerializer
+    ElectricityPaymentCreateSerializer
 from ..models import MeterReading, ElectricityTariff, ElectricityFreeLimit
-from ..services import get_all_rooms_consumption, get_month_charges, create_electricity_payment
+from ..services import get_all_rooms_consumption, get_current_period_charges, create_electricity_payment
 
 
 class RoomLatestReadingListView(generics.ListAPIView):
@@ -133,28 +133,23 @@ class ElectricityFreeLimitDestroyView(generics.DestroyAPIView):
     serializer_class = ElectricityFreeLimitSerializer
 
 
-class MonthChargesView(APIView):
-    """Начисления за электричество по всем действующим договорам с лимитом за месяц (?month=YYYY-MM)."""
+class CurrentChargesView(APIView):
+    """Начисления за текущий расчётный период по всем действующим договорам с лимитом."""
 
     def get(self, request: Request):
-        month_str = request.query_params.get('month') or timezone.localdate().strftime('%Y-%m')
-        serializer = MonthParamSerializer(data={'month': month_str})
-        serializer.is_valid(raise_exception=True)
-        year, month = serializer.validated_month()
-        return Response({'month': month_str, 'results': get_month_charges(year, month)})
+        return Response({'results': get_current_period_charges()})
 
 
 class ElectricityPaymentCreateView(APIView):
-    """Фиксация оплаты электричества за месяц: сумма пересчитывается на сервере."""
+    """Фиксация оплаты электричества за текущий период: сумма пересчитывается на сервере."""
 
     def post(self, request: Request):
         serializer = ElectricityPaymentCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         contract = get_object_or_404(Contract, pk=serializer.validated_data['contract'])
-        year, month = map(int, serializer.validated_data['month'].split('-'))
         try:
             payment = create_electricity_payment(
-                contract, year, month, request.user,
+                contract, request.user,
                 bank_account=serializer.validated_data.get('bank_account'),
                 payment_date=serializer.validated_data.get('date'),
             )

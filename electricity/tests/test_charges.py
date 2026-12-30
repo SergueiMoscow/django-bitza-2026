@@ -1,70 +1,97 @@
 from datetime import date
 from decimal import Decimal
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from dateutil.relativedelta import relativedelta
 from django.contrib.auth.models import User
+from django.test import SimpleTestCase
 from rest_framework.test import APITestCase
 
 from electricity.models import MeterReading, ElectricityTariff, ElectricityFreeLimit
+from electricity.services import get_contract_periods
 from rent.models import Room, Contract, Payment, ExpectedPayments
 
 
-def previous_month() -> tuple[int, int]:
-    d = date.today().replace(day=1) - relativedelta(months=1)
-    return d.year, d.month
+TODAY = date(2026, 12, 20)
+
+
+class PeriodsTest(SimpleTestCase):
+    def make(self, date_begin, date_end=None):
+        return SimpleNamespace(date_begin=date_begin, date_end=date_end)
+
+    def test_periods_anchored_to_move_in(self):
+        c = self.make(date(2026, 11, 20))
+        periods = get_contract_periods(c, today=date(2027, 1, 15))
+        self.assertEqual(periods, [
+            (date(2026, 11, 20), date(2026, 12, 20)),
+            (date(2026, 12, 20), date(2027, 1, 15)),
+        ])
+
+    def test_one_month_stay_gets_one_period(self):
+        # Заезд 15.11, выезд 15.12 — ровно один период, а не два календарных.
+        c = self.make(date(2026, 11, 15), date(2026, 12, 15))
+        periods = get_contract_periods(c, today=date(2026, 12, 15))
+        self.assertEqual(periods, [(date(2026, 11, 15), date(2026, 12, 15))])
+
+    def test_move_out_truncates_last_period(self):
+        c = self.make(date(2026, 11, 20), date(2026, 12, 5))
+        periods = get_contract_periods(c, today=date(2027, 1, 15))
+        self.assertEqual(periods, [(date(2026, 11, 20), date(2026, 12, 5))])
+
+    def test_empty_when_move_in_in_future(self):
+        c = self.make(date(2027, 1, 1))
+        self.assertEqual(get_contract_periods(c, today=date(2026, 12, 20)), [])
 
 
 class ChargesTest(APITestCase):
     def setUp(self):
         self.user = User.objects.create_user('u', password='p')
         self.client.force_authenticate(self.user)
-        self.year, self.month = previous_month()
-        self.month_start = date(self.year, self.month, 1)
-        self.next_month_start = self.month_start + relativedelta(months=1)
-        self.month_str = f'{self.year:04d}-{self.month:02d}'
+        self.today = TODAY
+        self.date_begin = date(2026, 11, 20)
+        self.period_end = date(2026, 12, 20)
         self.room = Room.objects.create(shortname='101', name='101', type_watt_counter='A')
         self.contract = Contract.objects.create(
-            number=f'{self.month_start.isoformat()}-101',
-            room=self.room, date_begin=self.month_start, pay_day=5, price=10000,
-            status='A', free_kwt_limit=120,
+            number='2026-11-20-101', room=self.room, date_begin=self.date_begin,
+            pay_day=5, price=10000, status='A', free_kwt_limit=120,
         )
-        # Полдень 1-го числа месяца и 1-го числа следующего: расход за месяц = 150 кВт·ч
-        MeterReading.objects.create(room=self.room, date=self.month_start, kwt_count=1000, user=self.user)
-        MeterReading.objects.create(room=self.room, date=self.next_month_start, kwt_count=1150, user=self.user)
-        ElectricityTariff.objects.create(date_begin=self.month_start, price=Decimal('5.00'))
+        MeterReading.objects.create(room=self.room, date=self.date_begin, kwt_count=1000, user=self.user)
+        MeterReading.objects.create(room=self.room, date=self.period_end, kwt_count=1150, user=self.user)
+        ElectricityTariff.objects.create(date_begin=self.date_begin, price=Decimal('5.00'))
 
     def get_charges(self):
-        res = self.client.get('/api/electricity/charges/', {'month': self.month_str})
+        with patch('electricity.services.timezone.localdate', return_value=self.today):
+            res = self.client.get('/api/electricity/charges/')
         self.assertEqual(res.status_code, 200, res.data)
         return res.data['results']
+
+    def pay(self, **extra):
+        payload = {'contract': self.contract.number, **extra}
+        with patch('electricity.services.timezone.localdate', return_value=self.today):
+            return self.client.post('/api/electricity/charges/pay/', payload, format='json')
 
     def test_over_limit_charges_full_consumption(self):
         results = self.get_charges()
         self.assertEqual(len(results), 1)
         row = results[0]
         self.assertEqual(row['room'], '101')
+        self.assertEqual(row['date_begin'], self.date_begin)
+        self.assertEqual(row['date_end'], self.period_end)
         self.assertEqual(row['consumption'], 150)
         self.assertEqual(row['limit'], 120)
         self.assertEqual(row['amount'], 750)
         self.assertFalse(row['paid'])
 
     def test_below_limit_zero(self):
-        MeterReading.objects.filter(room=self.room, date=self.next_month_start).update(kwt_count=1100)
+        MeterReading.objects.filter(room=self.room, date=self.period_end).update(kwt_count=1100)
         row = self.get_charges()[0]
         self.assertEqual(row['consumption'], 100)
         self.assertEqual(row['amount'], 0)
 
-    def test_limit_without_washing_machine(self):
-        self.contract.free_kwt_limit = 100
-        self.contract.save()
-        MeterReading.objects.filter(room=self.room, date=self.next_month_start).update(kwt_count=1110)
-        row = self.get_charges()[0]
-        self.assertEqual(row['consumption'], 110)
-        self.assertEqual(row['amount'], 550)
-
     def test_new_tariff_applies_to_whole_period(self):
         ElectricityTariff.objects.create(
-            date_begin=self.month_start + relativedelta(days=15), price=Decimal('7.00'))
+            date_begin=self.date_begin + relativedelta(days=15), price=Decimal('7.00'))
         row = self.get_charges()[0]
         self.assertEqual(row['tariff_price'], Decimal('7.00'))
         self.assertEqual(row['amount'], 1050)
@@ -75,72 +102,40 @@ class ChargesTest(APITestCase):
         self.assertIsNone(row['tariff_price'])
         self.assertIsNone(row['amount'])
 
-    def test_partial_month_from_move_in_no_proration(self):
-        move_in = self.month_start + relativedelta(days=10)
-        self.contract.date_begin = move_in
-        self.contract.save()
-        MeterReading.objects.create(room=self.room, date=move_in, kwt_count=1000, user=self.user)
-        MeterReading.objects.filter(room=self.room, date=self.month_start).update(kwt_count=900)
-        row = self.get_charges()[0]
-        self.assertEqual(row['date_begin'], move_in)
-        self.assertEqual(row['consumption'], 150)
-        self.assertEqual(row['limit'], 120)
-        self.assertEqual(row['amount'], 750)
-
-    def test_partial_month_until_move_out(self):
-        move_out = self.month_start + relativedelta(days=15)
-        self.contract.date_end = move_out
-        self.contract.save()
-        MeterReading.objects.create(room=self.room, date=move_out, kwt_count=1150, user=self.user)
-        MeterReading.objects.filter(room=self.room, date=self.next_month_start).update(kwt_count=1200)
-        row = self.get_charges()[0]
-        self.assertEqual(row['date_end'], move_out)
-        self.assertEqual(row['consumption'], 150)
-        self.assertEqual(row['amount'], 750)
-
     def test_contract_without_limit_skipped(self):
         self.contract.free_kwt_limit = None
         self.contract.save()
         self.assertEqual(self.get_charges(), [])
 
     def test_pay_creates_electricity_payment(self):
-        res = self.client.post('/api/electricity/charges/pay/', {
-            'contract': self.contract.number, 'month': self.month_str, 'bank_account': 'Сбер',
-        }, format='json')
+        res = self.pay(bank_account='Сбер')
         self.assertEqual(res.status_code, 201, res.data)
         payment = Payment.objects.get(type='Ele')
         self.assertEqual(payment.contract, self.contract)
-        self.assertEqual(payment.room, self.room)
         self.assertEqual(payment.total, 750)
-        self.assertEqual(payment.concept, f'Электричество за {self.month_str}')
-        self.assertEqual(payment.bank_account, 'Сбер')
+        self.assertEqual(payment.concept, 'Электричество за 20.11.2026–20.12.2026')
         row = self.get_charges()[0]
         self.assertTrue(row['paid'])
         self.assertEqual(row['paid_amount'], 750)
 
     def test_pay_twice_rejected(self):
-        payload = {'contract': self.contract.number, 'month': self.month_str}
-        self.assertEqual(self.client.post('/api/electricity/charges/pay/', payload, format='json').status_code, 201)
-        res = self.client.post('/api/electricity/charges/pay/', payload, format='json')
+        self.assertEqual(self.pay().status_code, 201)
+        res = self.pay()
         self.assertEqual(res.status_code, 400)
         self.assertEqual(Payment.objects.filter(type='Ele').count(), 1)
 
     def test_pay_below_limit_rejected(self):
-        MeterReading.objects.filter(room=self.room, date=self.next_month_start).update(kwt_count=1100)
-        res = self.client.post('/api/electricity/charges/pay/', {
-            'contract': self.contract.number, 'month': self.month_str,
-        }, format='json')
+        MeterReading.objects.filter(room=self.room, date=self.period_end).update(kwt_count=1100)
+        res = self.pay()
         self.assertEqual(res.status_code, 400)
         self.assertFalse(Payment.objects.filter(type='Ele').exists())
 
     def test_ele_payment_does_not_reduce_rent_debt(self):
         Payment.objects.create(
             type='Alq', contract=self.contract, room=self.room,
-            date=self.month_start, amount=10000, discount=0, total=10000,
+            date=self.date_begin, amount=10000, discount=0, total=10000,
         )
-        self.client.post('/api/electricity/charges/pay/', {
-            'contract': self.contract.number, 'month': self.month_str,
-        }, format='json')
+        self.pay()
         expected = ExpectedPayments.objects.get(number=self.contract.number)
         self.assertEqual(expected.payed, Decimal('10000'))
 

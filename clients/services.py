@@ -4,8 +4,9 @@ from django.contrib.auth.hashers import check_password, make_password
 from django.utils import timezone
 
 from electricity.services import (
-    get_contract_charge_for_month,
-    month_concept,
+    get_contract_charge_for_period,
+    get_contract_periods,
+    period_concept,
     calculate_readings_by_room_and_date,
 )
 from rent.models import Contact, Payment, normalize_phone, normalize_passport_password
@@ -53,19 +54,6 @@ def change_client_password(contact: Contact, new_password) -> None:
     contact.save(update_fields=['client_password_hash', 'token_version'])
 
 
-def _month_period(contract, year, month, today):
-    """Границы расчётного периода месяца. Зеркалит логику electricity/services.py."""
-    month_start = date(year, month, 1)
-    next_month_start = date(year + 1, 1, 1) if month == 12 else date(year, month + 1, 1)
-    period_begin = max(month_start, contract.date_begin)
-    period_end = min(next_month_start, today)
-    if contract.date_end:
-        period_end = min(period_end, contract.date_end)
-    if period_begin > period_end:
-        return None
-    return period_begin, period_end
-
-
 def _reading_at(room_id: str, d: date) -> float | None:
     value = calculate_readings_by_room_and_date(room_id, d)
     if value is None:
@@ -75,8 +63,9 @@ def _reading_at(room_id: str, d: date) -> float | None:
 
 def get_contract_electricity_history(contract) -> dict:
     """
-    Помесячная история электричества по договору: показания счётчика (начальное на дату
-    заезда, помесячные на конец периода, текущее) и начисления/потребление за каждый месяц.
+    История электричества по договору: показания счётчика (начальное на дату заезда,
+    на конец каждого расчётного периода, текущее) и начисления/потребление за каждый период.
+    Периоды привязаны к дате заезда (см. electricity/services.get_contract_periods).
     """
     today = timezone.localdate()
     room_id = contract.room.shortname
@@ -95,17 +84,10 @@ def get_contract_electricity_history(contract) -> dict:
     if not has_counter:
         return {'initial_reading': initial_reading, 'current_reading': current_reading, 'results': result}
 
-    year, month = contract.date_begin.year, contract.date_begin.month
-    while (year, month) <= (today.year, today.month):
-        period = _month_period(contract, year, month, today)
-        reading_start = reading_end = None
-        reading_start_date = reading_end_date = None
-        if period:
-            reading_start = _reading_at(room_id, period[0])
-            reading_end = _reading_at(room_id, period[1])
-            reading_start_date = period[0].isoformat()
-            reading_end_date = period[1].isoformat()
-        charge = get_contract_charge_for_month(contract, year, month)
+    for period_start, period_end in get_contract_periods(contract, today):
+        reading_start = _reading_at(room_id, period_start)
+        reading_end = _reading_at(room_id, period_end)
+        charge = get_contract_charge_for_period(contract, period_start, period_end)
         if charge is not None:
             consumption = charge['consumption']
             limit = charge['limit']
@@ -120,14 +102,13 @@ def get_contract_electricity_history(contract) -> dict:
             limit = contract.free_kwt_limit
             tariff_price = None
             amount = None
-        concept = month_concept(year, month)
+        concept = period_concept(period_start, period_end)
         paid = Payment.objects.filter(contract=contract, type='Ele', concept=concept)
         result.append({
-            'month': f'{year:04d}-{month:02d}',
+            'period_start': period_start.isoformat(),
+            'period_end': period_end.isoformat(),
             'reading_start': reading_start,
-            'reading_start_date': reading_start_date,
             'reading_end': reading_end,
-            'reading_end_date': reading_end_date,
             'consumption': consumption,
             'limit': limit,
             'tariff_price': float(tariff_price) if tariff_price is not None else None,
@@ -135,8 +116,5 @@ def get_contract_electricity_history(contract) -> dict:
             'paid': paid.exists(),
             'paid_amount': sum(p.total for p in paid),
         })
-        month += 1
-        if month == 13:
-            month, year = 1, year + 1
 
     return {'initial_reading': initial_reading, 'current_reading': current_reading, 'results': result}

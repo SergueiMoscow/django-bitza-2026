@@ -111,16 +111,7 @@ class ElectricityFreeLimitSerializer(serializers.ModelSerializer):
         return attrs
 
 
-class MonthParamSerializer(serializers.Serializer):
-    month = serializers.RegexField(r'^\d{4}-(0[1-9]|1[0-2])$')
-
-    def validated_month(self) -> tuple[int, int]:
-        year, month = self.validated_data['month'].split('-')
-        return int(year), int(month)
-
-
 class ElectricityPaymentCreateSerializer(serializers.Serializer):
     contract = serializers.CharField(max_length=20)
-    month = serializers.RegexField(r'^\d{4}-(0[1-9]|1[0-2])$')
     bank_account = serializers.CharField(max_length=20, required=False, allow_blank=True, allow_null=True)
     date = serializers.DateField(required=False)
